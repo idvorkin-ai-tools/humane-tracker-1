@@ -13,6 +13,7 @@
 import json
 import sys
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -27,6 +28,18 @@ from textual.binding import Binding
 from textual.containers import Container
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Label, Static
+
+
+def local_day(date: str) -> str:
+    """The YYYY-MM-DD an entry belongs to.
+
+    New backups store that day as is. Older ones store local midnight as a UTC
+    timestamp, whose first ten characters can be the day before, so convert it
+    back to this machine's time zone.
+    """
+    if len(date) <= 10:
+        return date
+    return datetime.fromisoformat(date).astimezone().strftime("%Y-%m-%d")
 
 
 class HumaneData:
@@ -90,20 +103,14 @@ class HumaneData:
         entries_by_date: dict[str, list[dict]] = defaultdict(list)
         for entry in self.entries:
             if entry.get("habitId") == target_habit_id or entry.get("habitId") in all_source_ids:
-                date = entry.get("date", "")[:10]  # Normalize to YYYY-MM-DD
+                date = local_day(entry.get("date", ""))
                 entries_by_date[date].append(entry)
 
         # Create merged entries - take max value per day
         merged_entries = []
         for date, day_entries in entries_by_date.items():
             max_entry = max(day_entries, key=lambda e: e.get("value", 0))
-            merged_entries.append({
-                "id": max_entry["id"],
-                "habitId": target_habit_id,
-                "date": date,
-                "value": max_entry.get("value", 0),
-                "createdAt": max_entry.get("createdAt", ""),
-            })
+            merged_entries.append({**max_entry, "habitId": target_habit_id, "date": date})
 
         # Keep entries not involved in the merge
         other_entries = [
@@ -291,7 +298,7 @@ class EntriesScreen(Screen):
         table.add_columns("Date", "Value", "Created At")
 
         for entry in sorted(self.entries, key=lambda e: e.get("date", ""), reverse=True):
-            date_str = entry.get("date", "")[:10]
+            date_str = local_day(entry.get("date", ""))
             created_str = entry.get("createdAt", "")[:10]
             table.add_row(date_str, str(entry.get("value", 0)), created_str)
 

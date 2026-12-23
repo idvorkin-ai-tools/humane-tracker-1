@@ -12,6 +12,7 @@ import { UserMenu } from "./components/UserMenu";
 import { VersionNotification } from "./components/VersionNotification";
 import { db } from "./config/db";
 import { JournalPage } from "./pages/JournalPage";
+import { adoptGuestData } from "./repositories";
 import {
 	handleSignIn,
 	type LocalDataSummary,
@@ -76,6 +77,22 @@ function App() {
 
 		checkAuth();
 	}, []);
+
+	// Dexie Cloud sets userId to "unauthorized" when user cancels login
+	const signedInUserId =
+		isCloudConfigured && currentUser?.userId !== "unauthorized"
+			? currentUser?.userId
+			: undefined;
+
+	// Guest habits still here once signed in are ones the user chose to merge
+	// ("Start Fresh" deletes them before the login). Runs on every signed-in start,
+	// so it also covers a merge that was interrupted or done by an older version.
+	useEffect(() => {
+		if (!signedInUserId) return;
+		adoptGuestData(signedInUserId).catch((error) => {
+			console.error("Failed to merge guest data:", error);
+		});
+	}, [signedInUserId]);
 
 	// Global keyboard shortcut for help (?)
 	useEffect(() => {
@@ -181,11 +198,7 @@ function App() {
 	}
 
 	// Cloud mode - check if logged out
-	// Dexie Cloud sets userId to "unauthorized" when user cancels login
-	const isLoggedOut =
-		!currentUser?.userId || currentUser.userId === "unauthorized";
-
-	if (isLoggedOut) {
+	if (!currentUser || !signedInUserId) {
 		return (
 			<Routes>
 				<Route path="/journal" element={<JournalPage userId="anonymous" />} />
@@ -226,9 +239,7 @@ function App() {
 		);
 	}
 
-	// At this point we know currentUser.userId exists and isn't "unauthorized"
-	// (TypeScript can't infer this from the early return above)
-	const userId = currentUser.userId as string;
+	const userId = signedInUserId;
 	const displayName = currentUser.name || currentUser.email || "User";
 	const avatarLetter =
 		(currentUser.name || currentUser.email || "?")[0]?.toUpperCase() ?? "?";

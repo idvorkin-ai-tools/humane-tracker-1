@@ -74,7 +74,7 @@ export async function handleSignIn(
 			if (choice === "abandon") {
 				await clearLocalAnonymousData();
 			}
-			// "merge" - just proceed, Dexie Cloud will merge the data
+			// "merge" - just proceed, App calls adoptGuestData once signed in
 		}
 
 		await db.cloud.login();

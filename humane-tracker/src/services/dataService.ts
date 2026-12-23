@@ -5,16 +5,23 @@ import {
 	runImportTransaction,
 } from "../repositories";
 import type { AffirmationLog } from "../repositories/affirmationLogRepository";
-import { normalizeDate } from "../repositories/types";
+import { normalizeDate, toDateString } from "../repositories/types";
 import type { Habit, HabitEntry } from "../types/habit";
 import { repairTagRelationships } from "../utils/tagUtils";
+
+/**
+ * In a backup the day of an entry or log is a plain YYYY-MM-DD, so it is the same
+ * day in every time zone. Older backups hold a UTC timestamp of local midnight;
+ * those are still read, in the time zone of the device that imports them.
+ */
+type WithPlainDate<T> = Omit<T, "date"> & { date: string | Date };
 
 export interface ExportData {
 	version: 1 | 2;
 	exportedAt: string;
 	habits: Habit[];
-	entries: HabitEntry[];
-	affirmationLogs?: AffirmationLog[];
+	entries: WithPlainDate<HabitEntry>[];
+	affirmationLogs?: WithPlainDate<AffirmationLog>[];
 }
 
 export async function exportAllData(): Promise<ExportData> {
@@ -26,14 +33,23 @@ export async function exportAllData(): Promise<ExportData> {
 		version: 2,
 		exportedAt: new Date().toISOString(),
 		habits,
-		entries,
-		affirmationLogs,
+		entries: entries.map((e) => ({ ...e, date: toDateString(e.date) })),
+		affirmationLogs: affirmationLogs.map((a) => ({
+			...a,
+			date: toDateString(a.date),
+		})),
 	};
 }
 
+/**
+ * Import a backup for the given user. Everything in it becomes that user's:
+ * queries filter on the user id, so rows kept under another id (a guest's, or an
+ * earlier account's) would be imported but never shown.
+ */
 export async function importAllData(
 	data: ExportData,
 	mode: "merge" | "replace",
+	userId: string,
 ): Promise<{
 	habitsImported: number;
 	entriesImported: number;
@@ -44,6 +60,7 @@ export async function importAllData(
 	// Use normalizeDate for proper validation (throws on invalid dates)
 	const rawHabits: Habit[] = data.habits.map((h) => ({
 		...h,
+		userId,
 		createdAt: normalizeDate(h.createdAt as unknown as string),
 		updatedAt: normalizeDate(h.updatedAt as unknown as string),
 	}));
@@ -60,7 +77,8 @@ export async function importAllData(
 
 	const entries: HabitEntry[] = data.entries.map((e) => ({
 		...e,
-		date: normalizeDate(e.date as unknown as string),
+		userId,
+		date: normalizeDate(e.date),
 		createdAt: normalizeDate(e.createdAt as unknown as string),
 	}));
 
@@ -68,7 +86,8 @@ export async function importAllData(
 	const affirmationLogs: AffirmationLog[] = (data.affirmationLogs ?? []).map(
 		(a) => ({
 			...a,
-			date: normalizeDate(a.date as unknown as string),
+			userId,
+			date: normalizeDate(a.date),
 			createdAt: normalizeDate(a.createdAt as unknown as string),
 		}),
 	);

@@ -46,7 +46,7 @@ async function importAllDataTest(
 
 	// Use bulkPut for both modes - it handles upsert correctly
 	await testDb.habits.bulkPut(data.habits);
-	await testDb.entries.bulkPut(data.entries);
+	await testDb.entries.bulkPut(data.entries as HabitEntry[]);
 
 	return { habitsImported, entriesImported };
 }

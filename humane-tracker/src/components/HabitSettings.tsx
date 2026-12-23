@@ -77,12 +77,17 @@ export const HabitSettings: React.FC<HabitSettingsProps> = ({
 	// Derive existing categories from habits
 	const existingCategories = extractCategories(habits);
 
-	// Group habits by category (exclude children - they show under their parent tag)
+	// Group habits by category (exclude children - they show under their parent tag).
+	// A parent id can point to a tag that was deleted; such a habit is no longer a child.
+	const tagIds = new Set(
+		habits.filter((h) => h.habitType === "tag").map((h) => h.id),
+	);
 	const habitsByCategory = existingCategories.reduce(
 		(acc, category) => {
 			acc[category] = habits.filter(
 				(h) =>
-					h.category === category && (!h.parentIds || h.parentIds.length === 0),
+					h.category === category &&
+					!h.parentIds?.some((parentId) => tagIds.has(parentId)),
 			);
 			return acc;
 		},
@@ -220,6 +225,16 @@ export const HabitSettings: React.FC<HabitSettingsProps> = ({
 			// Delete marked habits
 			const habitsToDelete = Array.from(deletingHabits);
 			for (const habitId of habitsToDelete) {
+				// Its children stop being children
+				for (const child of habits) {
+					const parentIds = changes[child.id]?.parentIds ?? child.parentIds;
+					if (!parentIds?.includes(habitId) || deletingHabits.has(child.id)) {
+						continue;
+					}
+					await habitService.updateHabit(child.id, {
+						parentIds: parentIds.filter((id) => !deletingHabits.has(id)),
+					});
+				}
 				// Delete all entries for this habit first
 				const entries = await habitService.getEntriesForHabit(habitId);
 				for (const entry of entries) {
@@ -318,7 +333,7 @@ export const HabitSettings: React.FC<HabitSettingsProps> = ({
 		setIsImporting(true);
 		setShowImportConfirm(false);
 		try {
-			const result = await importAllData(pendingImportData, mode);
+			const result = await importAllData(pendingImportData, mode, userId);
 			const modeLabel =
 				mode === "replace" ? "Replaced all data with" : "Merged";
 			const affirmationPart =

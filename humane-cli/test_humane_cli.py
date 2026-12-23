@@ -12,6 +12,8 @@
 # ///
 """Tests for Humane Tracker TUI using Textual's testing framework."""
 
+import time
+
 import pytest
 from textual.widgets import DataTable
 
@@ -344,6 +346,44 @@ class TestMergeHabits:
         kb_entries = [e for e in result["entries"] if e["habitId"] == "kb"]
         assert len(kb_entries) == 1
         assert kb_entries[0]["value"] == 10
+
+    def test_merged_entries_can_be_imported(self):
+        """The app refuses entries without a userId, and notes must survive."""
+        entry = {
+            "id": "e1",
+            "habitId": "b",
+            "userId": "me",
+            "date": "2026-07-10",
+            "value": 2,
+            "notes": "heavy",
+            "createdAt": "2026-07-10T19:00:00.000Z",
+        }
+        data = HumaneData(data={"habits": [{"id": "a"}, {"id": "b"}], "entries": [entry]})
+
+        result = data.merge_habits("a", ["b"])
+
+        assert result["entries"] == [{**entry, "habitId": "a"}]
+
+    @pytest.mark.parametrize(
+        ("time_zone", "stored"),
+        [
+            ("America/Los_Angeles", "2026-07-10T07:00:00.000Z"),
+            ("Asia/Tokyo", "2026-07-09T15:00:00.000Z"),
+            ("Asia/Tokyo", "2026-07-10"),
+        ],
+    )
+    def test_merge_keeps_the_local_day(self, monkeypatch, time_zone, stored):
+        """Old backups store local midnight in UTC, which can be the day before."""
+        monkeypatch.setenv("TZ", time_zone)
+        time.tzset()
+        try:
+            data = HumaneData(
+                data={"habits": [], "entries": [{"id": "e1", "habitId": "b", "date": stored, "value": 1}]}
+            )
+            assert data.merge_habits("a", ["b"])["entries"][0]["date"] == "2026-07-10"
+        finally:
+            monkeypatch.undo()
+            time.tzset()
 
     def test_merge_with_target_in_sources(self, merge_data):
         """Including target in sources list is handled gracefully."""
