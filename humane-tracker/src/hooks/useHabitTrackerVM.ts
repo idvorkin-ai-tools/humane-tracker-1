@@ -16,6 +16,7 @@ import {
 	type FlatTreeNode,
 	flattenTree,
 } from "../utils/habitTreeUtils";
+import { useToday } from "./useToday";
 
 // ============================================================================
 // Pure helper functions (easily testable)
@@ -280,6 +281,7 @@ export function useHabitTrackerVM({
 	const [allExpanded, setAllExpanded] = useState(false);
 	const [selection, setSelection] = useState<Selection>(null);
 	const [entryError, setEntryError] = useState<string | null>(null);
+	const loadedUserRef = useRef<string | null>(null);
 	// Start with empty set - categories derived dynamically from habits
 	const collapsedSectionsRef = useRef<Set<string>>(new Set());
 	const [collapsedVersion, setCollapsedVersion] = useState(0); // trigger re-render on collapse changes
@@ -290,7 +292,8 @@ export function useHabitTrackerVM({
 
 	// Mock mode is now handled by mock repositories (injected in index.tsx for tests)
 	// No need for special logic here - subscriptions work the same way
-	const weekDates = useMemo(() => getTrailingWeekDates(), []);
+	const today = useToday();
+	const weekDates = useMemo(() => getTrailingWeekDates(), [today]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	// Derived state
 	const sections = useMemo(
@@ -317,8 +320,13 @@ export function useHabitTrackerVM({
 
 	// Load habits
 	useEffect(() => {
-		setHabits([]);
-		setIsLoading(true);
+		// A new day only refreshes what is shown; it must not blank the screen
+		const isNewUser = loadedUserRef.current !== userId;
+		loadedUserRef.current = userId;
+		if (isNewUser) {
+			setHabits([]);
+			setIsLoading(true);
+		}
 
 		const loadHabits = async (skipLoading = false) => {
 			try {
@@ -385,7 +393,7 @@ export function useHabitTrackerVM({
 			handleSubscriptionError,
 		);
 
-		loadHabits().then(() => {
+		loadHabits(!isNewUser).then(() => {
 			isInitialLoad = false;
 		});
 
@@ -393,7 +401,7 @@ export function useHabitTrackerVM({
 			unsubscribeHabits();
 			unsubscribeEntries();
 		};
-	}, [userId]);
+	}, [userId, today]);
 
 	// Actions
 	const toggleSection = useCallback(

@@ -70,7 +70,9 @@ export default defineConfig({
 			strategies: "injectManifest",
 			srcDir: "src",
 			filename: "sw.ts",
-			registerType: "autoUpdate",
+			// "autoUpdate" reloads open pages by itself. With "prompt" the page shows
+			// VersionNotification and reloads only when the user says so.
+			registerType: "prompt",
 			includeAssets: ["favicon.ico"],
 			injectManifest: {
 				// Precache built assets for offline access

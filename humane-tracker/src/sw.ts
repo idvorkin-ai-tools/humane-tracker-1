@@ -29,9 +29,12 @@ precacheAndRoute(self.__WB_MANIFEST);
 // Clean up old cached assets when SW updates
 cleanupOutdatedCaches();
 
-// Activate new service worker immediately (auto-update behavior)
-self.addEventListener("install", () => {
-	self.skipWaiting();
+// Wait until the page asks (user pressed Reload in VersionNotification).
+// Taking over earlier reloads the page and loses a recording or note in progress.
+self.addEventListener("message", (event) => {
+	if (event.data?.type === "SKIP_WAITING") {
+		self.skipWaiting();
+	}
 });
 
 // Take control of all clients immediately
