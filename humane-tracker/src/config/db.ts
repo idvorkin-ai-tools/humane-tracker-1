@@ -22,7 +22,8 @@ export class HumaneTrackerDB extends Dexie {
 	habits!: Table<HabitRecord, string>;
 	entries!: Table<EntryRecord, string>;
 	affirmationLogs!: Table<AffirmationLogRecord, string>;
-	// Local-only table (no cloud sync) for audio recordings
+	// Legacy: recordings now live in audioRecordingDB. The table stays so that
+	// recordings made before the split can be moved out of it.
 	audioRecordings!: Table<AudioRecordingRecord, string>;
 
 	constructor() {
@@ -512,7 +513,8 @@ export class HumaneTrackerDB extends Dexie {
 		});
 
 		// Version 11: Add audioRecordings table for offline-first voice recordings
-		// Uses "id" (not "@id") to keep blobs local-only - no cloud sync for large audio files
+		// Note: "id" instead of "@id" does NOT keep a table local. It only changes how
+		// ids are made. See unsyncedTables below and audioRecordingDB.
 		this.version(11).stores({
 			habits:
 				"@id, userId, name, category, targetPerWeek, createdAt, updatedAt",
@@ -561,6 +563,8 @@ if (
 		// Enable service worker sync - our custom sw.ts integrates both
 		// Workbox (asset caching) and Dexie Cloud (background data sync)
 		tryUseServiceWorker: true,
+		// Voice recordings stay on the device
+		unsyncedTables: ["audioRecordings"],
 	});
 
 	// Set up comprehensive sync monitoring and logging

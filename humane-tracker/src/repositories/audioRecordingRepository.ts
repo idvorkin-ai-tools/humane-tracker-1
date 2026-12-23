@@ -1,3 +1,5 @@
+import { type Collection, liveQuery, type Table } from "dexie";
+import { audioRecordingDB } from "../config/audioRecordingDB";
 import { db } from "../config/db";
 import {
 	type AudioRecordingRecord,
@@ -39,6 +41,23 @@ function toAudioRecording(record: AudioRecordingRecord): AudioRecording {
 		transcriptionText: record.transcriptionText,
 		transcriptionError: record.transcriptionError,
 	};
+}
+
+/**
+ * Read from the audio database, plus any recordings still waiting in the synced
+ * database to be moved over. A recording found in both comes from the audio one.
+ */
+async function readRecords(
+	query: (
+		table: Table<AudioRecordingRecord, string>,
+	) => Collection<AudioRecordingRecord, string>,
+): Promise<AudioRecordingRecord[]> {
+	const [current, legacy] = await Promise.all([
+		query(audioRecordingDB.audioRecordings).toArray(),
+		query(db.audioRecordings).toArray(),
+	]);
+	const currentIds = new Set(current.map((r) => r.id));
+	return [...current, ...legacy.filter((r) => !currentIds.has(r.id))];
 }
 
 const VALID_RECORDING_CONTEXTS: readonly RecordingContext[] = [
@@ -133,7 +152,7 @@ export const audioRecordingRepository = {
 				transcriptionText: recording.transcriptionText,
 				transcriptionError: recording.transcriptionError,
 			};
-			await db.audioRecordings.add(record);
+			await audioRecordingDB.audioRecordings.add(record);
 			return id;
 		} catch (error) {
 			console.error(
@@ -148,7 +167,9 @@ export const audioRecordingRepository = {
 
 	async getById(id: string): Promise<AudioRecording | undefined> {
 		try {
-			const record = await db.audioRecordings.get(id);
+			const record =
+				(await audioRecordingDB.audioRecordings.get(id)) ??
+				(await db.audioRecordings.get(id));
 			return record ? toAudioRecording(record) : undefined;
 		} catch (error) {
 			console.error(
@@ -163,10 +184,9 @@ export const audioRecordingRepository = {
 
 	async getByUserId(userId: string): Promise<AudioRecording[]> {
 		try {
-			const records = await db.audioRecordings
-				.where("userId")
-				.equals(userId)
-				.toArray();
+			const records = await readRecords((table) =>
+				table.where("userId").equals(userId),
+			);
 			return records.map(toAudioRecording);
 		} catch (error) {
 			console.error(
@@ -185,10 +205,9 @@ export const audioRecordingRepository = {
 	): Promise<AudioRecording[]> {
 		try {
 			const dateStr = toDateString(date);
-			const records = await db.audioRecordings
-				.where(["userId", "date"])
-				.equals([userId, dateStr])
-				.toArray();
+			const records = await readRecords((table) =>
+				table.where(["userId", "date"]).equals([userId, dateStr]),
+			);
 			return records.map(toAudioRecording);
 		} catch (error) {
 			console.error(
@@ -217,7 +236,9 @@ export const audioRecordingRepository = {
 			if (error !== undefined) {
 				updates.transcriptionError = error;
 			}
-			const updated = await db.audioRecordings.update(id, updates);
+			const updated =
+				(await audioRecordingDB.audioRecordings.update(id, updates)) ||
+				(await db.audioRecordings.update(id, updates));
 			if (updated === 0) {
 				throw new Error(`Audio recording not found: ${id}`);
 			}
@@ -235,6 +256,7 @@ export const audioRecordingRepository = {
 	async delete(id: string): Promise<void> {
 		try {
 			await db.audioRecordings.delete(id);
+			await audioRecordingDB.audioRecordings.delete(id);
 		} catch (error) {
 			console.error(
 				"[AudioRecordingRepository] Failed to delete audio recording:",
@@ -248,10 +270,9 @@ export const audioRecordingRepository = {
 
 	async getTotalSizeForUser(userId: string): Promise<number> {
 		try {
-			const records = await db.audioRecordings
-				.where("userId")
-				.equals(userId)
-				.toArray();
+			const records = await readRecords((table) =>
+				table.where("userId").equals(userId),
+			);
 			return records.reduce(
 				(total, record) => total + record.audioBlob.size,
 				0,
@@ -269,7 +290,7 @@ export const audioRecordingRepository = {
 
 	async getAll(): Promise<AudioRecording[]> {
 		try {
-			const records = await db.audioRecordings.toArray();
+			const records = await readRecords((table) => table.toCollection());
 			return records.map(toAudioRecording);
 		} catch (error) {
 			console.error(
@@ -284,11 +305,14 @@ export const audioRecordingRepository = {
 
 	async clear(): Promise<void> {
 		try {
-			const count = await db.audioRecordings.count();
+			const count =
+				(await audioRecordingDB.audioRecordings.count()) +
+				(await db.audioRecordings.count());
 			console.warn(
 				`[AudioRecordingRepository] DESTRUCTIVE: Clearing ${count} audio recordings.`,
 			);
 			await db.audioRecordings.clear();
+			await audioRecordingDB.audioRecordings.clear();
 		} catch (error) {
 			console.error(
 				"[AudioRecordingRepository] Failed to clear audio recordings:",
@@ -299,4 +323,79 @@ export const audioRecordingRepository = {
 			);
 		}
 	},
+
+	/** Give every recording of one user to another. Returns how many moved. */
+	async reassignUser(fromUserId: string, toUserId: string): Promise<number> {
+		let moved = 0;
+		for (const table of [
+			db.audioRecordings,
+			audioRecordingDB.audioRecordings,
+		]) {
+			moved += await table
+				.where("userId")
+				.equals(fromUserId)
+				.modify({ userId: toUserId });
+		}
+		return moved;
+	},
 };
+
+/**
+ * Move recordings out of the synced database into the audio database.
+ *
+ * Each recording is deleted from the synced database only after it has been
+ * written to the audio one, so an interrupted move loses nothing and is picked
+ * up again next time. Uploads still queued for these recordings are dropped in
+ * the same transaction, so neither the audio nor the move reaches the cloud.
+ */
+export async function moveLegacyRecordings(): Promise<void> {
+	const ids = await db.audioRecordings.toCollection().primaryKeys();
+	// Dexie Cloud's queue of changes to upload for this table
+	const uploadQueue = db.table("$audioRecordings_mutations");
+	await uploadQueue.clear();
+
+	// One at a time: a recording can be several MB
+	for (const id of ids) {
+		const record = await db.audioRecordings.get(id);
+		if (!record) continue;
+		await audioRecordingDB.transaction(
+			"rw",
+			audioRecordingDB.audioRecordings,
+			async () => {
+				if (!(await audioRecordingDB.audioRecordings.get(id))) {
+					await audioRecordingDB.audioRecordings.add(record);
+				}
+			},
+		);
+		await db.transaction("rw", db.audioRecordings, uploadQueue, async () => {
+			await db.audioRecordings.delete(id);
+			await uploadQueue.clear();
+		});
+	}
+}
+
+/**
+ * Keep the synced database free of recordings: move what is there now, and
+ * whatever the cloud sends back later from uploads made by older versions.
+ */
+export function keepRecordingsLocal(): () => void {
+	let moving: Promise<void> = Promise.resolve();
+	const subscription = liveQuery(() => db.audioRecordings.count()).subscribe({
+		next: () => {
+			moving = moving.then(moveLegacyRecordings).catch((error) => {
+				// Recordings that could not be moved stay readable where they are
+				console.error(
+					"[AudioRecordingRepository] Failed to move recordings:",
+					error,
+				);
+			});
+		},
+		error: (error) => {
+			console.error(
+				"[AudioRecordingRepository] Failed to look for recordings to move:",
+				error,
+			);
+		},
+	});
+	return () => subscription.unsubscribe();
+}

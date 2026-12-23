@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { db } from "../config/db";
+import { audioRecordingDB } from "../config/audioRecordingDB";
 import {
 	audioRecordingRepository,
 	validateAudioRecording,
@@ -16,11 +16,11 @@ describe("audioRecordingRepository", () => {
 	const testUserId = "test-user-123";
 
 	beforeEach(async () => {
-		await db.audioRecordings.clear();
+		await audioRecordingDB.audioRecordings.clear();
 	});
 
 	afterEach(async () => {
-		await db.audioRecordings.clear();
+		await audioRecordingDB.audioRecordings.clear();
 	});
 
 	describe("create", () => {
@@ -41,7 +41,7 @@ describe("audioRecordingRepository", () => {
 
 			expect(id).toMatch(/^aud/);
 
-			const record = await db.audioRecordings.get(id);
+			const record = await audioRecordingDB.audioRecordings.get(id);
 			expect(record).toBeDefined();
 			expect(record?.userId).toBe(testUserId);
 			expect(record?.affirmationTitle).toBe("Do It Anyways");
@@ -66,7 +66,7 @@ describe("audioRecordingRepository", () => {
 				transcriptionStatus: "pending",
 			});
 
-			const record = await db.audioRecordings.get(id);
+			const record = await audioRecordingDB.audioRecordings.get(id);
 			expect(record?.recordingContext).toBe("didit");
 		});
 
@@ -82,7 +82,7 @@ describe("audioRecordingRepository", () => {
 				transcriptionStatus: "pending",
 			});
 
-			const record = await db.audioRecordings.get(id);
+			const record = await audioRecordingDB.audioRecordings.get(id);
 			expect(record?.recordingContext).toBe("grateful");
 			expect(record?.affirmationTitle).toBe("Grateful");
 		});

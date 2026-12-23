@@ -6,6 +6,7 @@ import "./index.css";
 import App from "./App";
 import { CrashFallback } from "./components/CrashFallback";
 import { AudioPlaybackProvider } from "./contexts/AudioPlaybackContext";
+import { keepRecordingsLocal } from "./repositories/audioRecordingRepository";
 import TestLoginApp from "./TestLoginApp";
 
 // Check if in E2E login mode (for testing login UI specifically)
@@ -14,6 +15,8 @@ const isE2ELoginMode = window.location.search.includes("e2e-login=true");
 if (isE2ELoginMode) {
 	console.log("[index.tsx] Running in E2E login mode - testing login UI");
 }
+
+keepRecordingsLocal();
 
 const root = ReactDOM.createRoot(
 	document.getElementById("root") as HTMLElement,

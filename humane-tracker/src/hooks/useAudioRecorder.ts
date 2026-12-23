@@ -39,8 +39,12 @@ export function useAudioRecorder(): UseAudioRecorderResult {
 	const chunksRef = useRef<Blob[]>([]);
 	const streamRef = useRef<MediaStream | null>(null);
 	const startTimeRef = useRef<number>(0);
+	const finalDurationRef = useRef<number>(0);
 	const pausedDurationRef = useRef<number>(0);
 	const intervalRef = useRef<number | null>(null);
+	// Resolves once the recorder has stopped and handed over its last chunk. That
+	// can happen without stopRecording: at the time limit, or if the mic goes away.
+	const stoppedRef = useRef<Promise<void>>(Promise.resolve());
 
 	// Check if MediaRecorder is supported
 	const isSupported =
@@ -119,6 +123,7 @@ export function useAudioRecorder(): UseAudioRecorderResult {
 		intervalRef.current = window.setInterval(() => {
 			const elapsed =
 				Date.now() - startTimeRef.current + pausedDurationRef.current;
+			finalDurationRef.current = elapsed;
 			setDurationMs(elapsed);
 
 			// Auto-stop at max duration
@@ -153,6 +158,7 @@ export function useAudioRecorder(): UseAudioRecorderResult {
 		setError(null);
 		chunksRef.current = [];
 		pausedDurationRef.current = 0;
+		finalDurationRef.current = 0;
 		setDurationMs(0);
 
 		try {
@@ -188,6 +194,19 @@ export function useAudioRecorder(): UseAudioRecorderResult {
 				}
 			};
 
+			stoppedRef.current = new Promise((resolve) => {
+				mediaRecorder.onstop = () => {
+					// Ignore a cancelled recording that stops after a new one began
+					if (mediaRecorderRef.current === mediaRecorder) {
+						stopDurationTimer();
+						for (const track of stream.getTracks()) {
+							track.stop();
+						}
+					}
+					resolve();
+				};
+			});
+
 			mediaRecorder.onerror = () => {
 				setError("Recording failed");
 				cleanup();
@@ -221,32 +240,35 @@ export function useAudioRecorder(): UseAudioRecorderResult {
 			}
 			cleanup();
 		}
-	}, [isSupported, cleanup, startDurationTimer]);
+	}, [isSupported, cleanup, startDurationTimer, stopDurationTimer]);
 
 	const stopRecording = useCallback(async (): Promise<{
 		blob: Blob;
 		durationMs: number;
 	} | null> => {
-		return new Promise((resolve) => {
-			const mediaRecorder = mediaRecorderRef.current;
-			if (!mediaRecorder || mediaRecorder.state === "inactive") {
-				cleanup();
-				resolve(null);
-				return;
-			}
+		const mediaRecorder = mediaRecorderRef.current;
+		if (!mediaRecorder) {
+			cleanup();
+			return null;
+		}
 
-			const finalDurationMs =
+		if (mediaRecorder.state === "recording") {
+			finalDurationRef.current =
 				Date.now() - startTimeRef.current + pausedDurationRef.current;
-
-			mediaRecorder.onstop = () => {
-				const mimeType = mediaRecorder.mimeType || "audio/webm";
-				const blob = new Blob(chunksRef.current, { type: mimeType });
-				cleanup();
-				resolve({ blob, durationMs: finalDurationMs });
-			};
-
+		}
+		if (mediaRecorder.state !== "inactive") {
 			mediaRecorder.stop();
-		});
+		}
+		await stoppedRef.current;
+
+		const chunks = chunksRef.current;
+		cleanup();
+		if (chunks.length === 0) return null;
+		const mimeType = mediaRecorder.mimeType || "audio/webm";
+		return {
+			blob: new Blob(chunks, { type: mimeType }),
+			durationMs: finalDurationRef.current,
+		};
 	}, [cleanup]);
 
 	const pauseRecording = useCallback(() => {
@@ -256,6 +278,7 @@ export function useAudioRecorder(): UseAudioRecorderResult {
 			stopDurationTimer();
 			pausedDurationRef.current =
 				Date.now() - startTimeRef.current + pausedDurationRef.current;
+			finalDurationRef.current = pausedDurationRef.current;
 			setIsPaused(true);
 		}
 	}, [stopDurationTimer]);

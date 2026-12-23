@@ -128,7 +128,7 @@ export type TranscriptionStatus =
 export type RecordingContext = "opportunity" | "didit" | "grateful";
 
 export interface AudioRecordingRecord {
-	id: string; // "aud..." prefix, local-only (no @ prefix = no cloud sync)
+	id: string; // "aud..." prefix. Kept in audioRecordingDB, never synced
 	userId: string;
 	audioBlob: Blob; // The actual audio data
 	mimeType: string; // e.g., "audio/webm;codecs=opus"

@@ -281,4 +281,45 @@ describe("useAudioRecorder", () => {
 			setupMocks();
 		});
 	});
+
+	it("keeps a recording that reached the 5 minute limit", async () => {
+		const { result } = renderHook(() => useAudioRecorder());
+		await act(async () => {
+			await result.current.startRecording();
+		});
+
+		// The recorder stops itself at 5:00; the user presses stop later
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(6 * 60 * 1000);
+		});
+		expect(result.current.isRecording).toBe(true);
+		expect(result.current.durationMs).toBe(5 * 60 * 1000);
+
+		let recording: { blob: Blob; durationMs: number } | null = null;
+		await act(async () => {
+			recording = await result.current.stopRecording();
+		});
+
+		expect(recording).not.toBeNull();
+		expect(recording!.blob.size).toBeGreaterThan(0);
+		expect(recording!.durationMs).toBe(5 * 60 * 1000);
+		expect(result.current.isRecording).toBe(false);
+	});
+
+	it("reports the recorded time, not the paused time", async () => {
+		const { result } = renderHook(() => useAudioRecorder());
+		await act(async () => {
+			await result.current.startRecording();
+			await vi.advanceTimersByTimeAsync(2000);
+			result.current.pauseRecording();
+			await vi.advanceTimersByTimeAsync(10_000);
+		});
+
+		let recording: { blob: Blob; durationMs: number } | null = null;
+		await act(async () => {
+			recording = await result.current.stopRecording();
+		});
+
+		expect(recording!.durationMs).toBe(2000);
+	});
 });
